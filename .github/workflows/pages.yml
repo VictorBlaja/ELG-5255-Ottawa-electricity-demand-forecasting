@@ -1,0 +1,55 @@
+name: Publish Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Pandoc for typeset mathematics
+        uses: pandoc/actions/setup@v1
+        with:
+          version: "3.8"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Train and export the browser models
+        run: |
+          pip install -r requirements-dev.txt
+          python3 scripts/export_hourly_model.py
+      - name: Add the latest forecast comparison
+        run: |
+          mkdir -p docs/live/data
+          if git ls-remote --exit-code --heads origin forecast-data >/dev/null; then
+            git fetch --depth=1 origin forecast-data
+            git show FETCH_HEAD:history.json > docs/live/data/history.json
+            # Copy only if present: an empty file would break the page's fallback.
+            if git cat-file -e FETCH_HEAD:forecast.json 2>/dev/null; then
+              git show FETCH_HEAD:forecast.json > docs/live/data/forecast.json
+            fi
+          fi
+      - name: Build static site
+        run: |
+          python3 scripts/export_results.py
+          python3 scripts/build_site.py
+          touch docs/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - id: deployment
+        uses: actions/deploy-pages@v4
